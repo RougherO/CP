@@ -1,39 +1,68 @@
-# Layout: Google base, 4-space indent, 120 columns (the library's existing layout).
-# Owner preferences: east const, aligned assignments/macros, includes never re-sorted.
-BasedOnStyle: Google
-IndentWidth: 4
+---
 ColumnLimit: 120
-AccessModifierOffset: -4
-NamespaceIndentation: None
-FixNamespaceComments: true
+IndentWidth: 4
+LineEnding: LF
+InsertNewlineAtEOF: true
+KeepEmptyLines:
+  AtStartOfBlock: false
+  AtStartOfFile: false
 
-# `#  include` inside `#if` blocks
-IndentPPDirectives: AfterHash
-PPIndentWidth: 2
-
-# Modern syntax everywhere: `>>` closes nested templates (Auto guesses C++03 per file and writes `> >`).
-Standard: Latest
-
+InsertBraces: true
+RemoveSemicolon: true
 QualifierAlignment: Right
-DerivePointerAlignment: false
-PointerAlignment: Left
+
+SpaceBeforeCpp11BracedList: true
+SpaceInEmptyBraces: Block
+SpacesBeforeTrailingComments: 2
+Cpp11BracedListStyle: Block
 
 AlignConsecutiveAssignments:
   Enabled: true
   AlignCompound: true
 AlignConsecutiveMacros:
   Enabled: true
-  AcrossEmptyLines: false
-  AcrossComments: false
 AlignEscapedNewlines: Left
 AlignOperands: AlignAfterOperator
-BreakBeforeTernaryOperators: true
 
-AllowShortFunctionsOnASingleLine: All
-AllowShortIfStatementsOnASingleLine: WithoutElse
-AllowShortLoopsOnASingleLine: true
-AllowShortLambdasOnASingleLine: All
-SpaceInEmptyBlock: true
+BreakBeforeBinaryOperators: NonAssignment
+BreakBinaryOperations: RespectPrecedence
 
-SortIncludes: Never
-IncludeBlocks: Preserve
+AccessModifierOffset: -4
+BreakConstructorInitializers: BeforeComma
+PackConstructorInitializers: CurrentLine
+
+SeparateDefinitionBlocks: Always
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortBlocksOnASingleLine: Empty
+AllowShortLambdasOnASingleLine: Inline
+BreakTemplateDeclarations: Yes
+PackArguments:
+  BinPack: OnePerLine
+PackParameters:
+  BinPack: OnePerLine
+PointerAlignment: Left
+
+ShortNamespaceLines: 0
+IndentPPDirectives: AfterHash
+PPIndentWidth: 2
+
+IntegerLiteralSeparator:
+  Binary: 4
+  Decimal: 3
+  DecimalMinDigitsInsert: 5
+  Hex: 4
+  HexMinDigitsInsert: 9
+
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^<[a-z_]+>$'
+    Priority: 1
+  - Regex: '^<(sys|linux|net|netinet|arpa|asm)/'
+    Priority: 2
+  - Regex: '^<[a-z_]+\.h>$'
+    Priority: 2
+  - Regex: '^<'
+    Priority: 3
+  - Regex: '^"'
+    Priority: 4
+...

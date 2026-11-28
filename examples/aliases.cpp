@@ -1,14 +1,16 @@
-// Short integer names and literals, opt-in.
+// Short integer names and literals.
 #include "cp/aliases/aliases.hpp"
-#include "cp/io/io.hpp"
+
 #include <vector>
+
+#include "cp/io/io.hpp"
 using namespace cp;
 using namespace cp::aliases;
 
 int main() {
-    i64 big = 1'000'000'000'000_i64;
+    i64 big  = 1'000'000'000'000_i64;
     u32 mask = 0xff;
-    usize n = 3_uz;
+    usize n  = 3_uz;
     std::vector<i64> v(n, big);
     io::writeln(v, mask, sizeof(u16), static_cast<i64>(-5_iz));
 }

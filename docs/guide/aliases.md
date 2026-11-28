@@ -1,21 +1,23 @@
 # aliases: short integer names
 
-`#include "cp/aliases/aliases.hpp"`, then `using namespace cp::aliases;`. Opt-in: `cp/all.hpp` does not include
-it and the library never uses it.
+`cp/all.hpp` includes it and opens `cp::aliases`. Alone: `#include "cp/aliases/aliases.hpp"`, then
+`using namespace cp::aliases;`.
 
 <!-- example: aliases.cpp -->
 ```cpp
-// Short integer names and literals, opt-in.
+// Short integer names and literals.
 #include "cp/aliases/aliases.hpp"
-#include "cp/io/io.hpp"
+
 #include <vector>
+
+#include "cp/io/io.hpp"
 using namespace cp;
 using namespace cp::aliases;
 
 int main() {
-    i64 big = 1'000'000'000'000_i64;
+    i64 big  = 1'000'000'000'000_i64;
     u32 mask = 0xff;
-    usize n = 3_uz;
+    usize n  = 3_uz;
     std::vector<i64> v(n, big);
     io::writeln(v, mask, sizeof(u16), static_cast<i64>(-5_iz));
 }
@@ -25,7 +27,7 @@ int main() {
 |---|---|
 | `i8`, `i16`, `i32`, `i64` | `std::int8_t` … `std::int64_t` |
 | `u8`, `u16`, `u32`, `u64` | `std::uint8_t` … `std::uint64_t` |
-| `i128`, `u128` | `cp::num::i128`, `cp::num::u128` (see [num](num.md)) |
+| `i128`, `u128` | the compiler's `__int128`; cp's I/O reads and writes them |
 | `isize`, `usize` | `std::ptrdiff_t`, `std::size_t` |
 | `_i32`, `_i64`, `_i128`, `_u32`, `_u64`, `_u128`, `_iz`, `_uz` | literals: `5_i64`, `1_u128`, `3_uz` |
 

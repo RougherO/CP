@@ -1,416 +1,367 @@
 #pragma once
 /// @file
-/// @brief cp::util::result<T, E>: a value of `T` (nothing for `void`) or an error `E`, like Rust's `Result<T, E>`, with
-/// cp::util::success and cp::util::failure as its `Ok` and `Err`: `return success(5);`, `return failure(e);` (a plain
-/// value converts in too: `return 5;`).
+/// @brief cp::util::Result: a value of `T` (nothing for `void`) or an error `E`, as Rust's `Result`. A plain value
+/// converts in; cp::util::Err is the error.
+/// @code
+/// auto half(int x) -> util::Result<int, std::string> {
+///     if (x % 2 != 0) { return util::Err("odd"); }
+///     return x / 2;
+/// }
+/// if (auto h = half(n)) { io::writeln(*h); } else { io::writeln(h.unwrap_err()); }
+/// @endcode
 /// @par Caveats
-/// - C++23 and later: result derives from `std::expected<T, E>` and failure from `std::unexpected<E>`, so every
-///   `std::expected` member is there, monadic ones included (`and_then`, `transform`, `or_else`,
-///   `transform_error`; they return `std::expected`). Its rules come along too: emplace() takes only constructions that
-///   cannot throw. Deriving, not aliasing, drops libstdc++'s `[[nodiscard]]` on
-///   `std::expected`, which would make every `io::read(x);` statement a warning.
-/// - C++17/20: cp's own class with C++17 `std::optional`'s interface, an error in place of "empty": construction,
-///   `in_place`, assignment, emplace(), swap(), has_value(), `explicit operator bool`, `*`, `->`, value(), value_or(),
-///   `==`, `std::hash`; plus error(). No monadic members, as `std::optional` has none before C++23.
-/// - Not `std`'s names: `unexpected` clashes with libstdc++'s old `std::unexpected()` before C++23 and `unexpect` with
-///   C++23's tag, once `using namespace std;` meets `using namespace cp::util;`.
-/// - `*`, `->` or value() without a value, or error() without an error, is a bug. Before C++23 with `CP_CHECKS` the
-///   program ends with a report on standard error, otherwise it is undefined; C++23's value() throws
-///   `std::bad_expected_access`, as `std::expected` does.
-#include "cp/config.hpp"
+/// - unwrap(), `*` and `->` on an error, or unwrap_err() on a value, stop the program under CP_DEBUG; without it,
+///   they are undefined behaviour.
+/// - Not `[[nodiscard]]`: `io::read(x);` ignores the result on purpose.
+/// - `==` compares a result with another of the same type, with an `Err` (equal error) or with a value (equal
+///   value); `std::hash` hashes the value or the error.
+#include <concepts>
 #include <cstddef>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
-#if defined(__cpp_lib_expected)  // cp:since c++23
-#  include <expected>
-#else
-#  include "cp/detail/precondition.hpp"
-#  include "cp/traits/traits.hpp"
-#  include <optional>
-#  include <variant>
-#endif
+#include <variant>
 
-/// @namespace cp::util
-/// @brief General utilities: result, success, failure.
+#include "cp/debug/check.hpp"
+
 namespace cp::util {
 
-/// @brief A value on its way into a result: `return success(x);` (Rust's `Ok`).
-template <class T = void>
-class success {
-public:
-    /// @brief Holds `value`.
-    constexpr explicit success(T value) : m_value(std::move(value)) { }
-    ///@{
-    /// @brief The value.
-    constexpr auto value() & noexcept -> T& { return m_value; }
-    constexpr auto value() const& noexcept -> T const& { return m_value; }
-    constexpr auto value() && noexcept -> T&& { return std::move(m_value); }
-    ///@}
-
-private:
-    T m_value;
+/// @brief The type of in_place_err.
+struct in_place_err_t {
+    explicit constexpr in_place_err_t() = default;
 };
-/// @brief Success without a value, for `result<void, E>`: `return success();`.
-template <>
-class success<void> { };
-///@{
-/// @brief Deduction guides.
-template <class T>
-success(T) -> success<T>;
-success() -> success<void>;
-///@}
 
-#if defined(__cpp_lib_expected)  // cp:since c++23
-/// @brief An error on its way into a result: `return failure(e);` (Rust's `Err`). A `std::unexpected<E>`.
+/// @brief Builds a result's error in place: `Result<T, E> r(in_place_err, args...);`, as `std::in_place` builds
+/// its value.
+inline constexpr in_place_err_t in_place_err {};  // NOLINT(readability-identifier-naming): as std::in_place
+
+/// @brief An error on its way into a result: `return Err(e);`.
 template <class E>
-class failure : public std::unexpected<E> {
+class Err {
 public:
-    using std::unexpected<E>::unexpected;
-};
-/// @brief Deduction guide.
-template <class E>
-failure(E) -> failure<E>;
+    /// @brief Holds an `E` built from `error`.
+    template <class G = E>
+        requires std::constructible_from<E, G&&> && (!std::same_as<std::remove_cvref_t<G>, Err>)
+    explicit constexpr Err(G&& error) : m_error(std::forward<G>(error)) { }
 
-/// @brief A value of `T` (nothing for `void`) or an error `E`: a `std::expected<T, E>` without its `[[nodiscard]]`.
-template <class T, class E>
-class result : public std::expected<T, E> {
-    using base = std::expected<T, E>;
+    /// @brief Holds an `E` built in place from `args`.
+    template <class... Args>
+        requires std::constructible_from<E, Args&&...>
+    explicit constexpr Err(std::in_place_t /*tag*/, Args&&... args) : m_error(std::forward<Args>(args)...) { }
 
-public:
-    using base::base;
-    using base::operator=;
-    /// @brief Holds the value of `s`.
-    template <class U>
-        requires(!std::is_void_v<T> && std::is_constructible_v<T, U&&>)
-    constexpr result(success<U> s) : base(std::in_place, std::move(s).value()) { }  // NOLINT(*-explicit-*)
-    /// @brief Success.
-    constexpr result(success<void> /*s*/)  // NOLINT(*-explicit-*)
-        requires std::is_void_v<T>
-        : base() { }
-    /// @brief Holds the error of `f`.
-    template <class G>
-    constexpr result(failure<G> f) : base(std::unexpect, std::move(f).error()) { }  // NOLINT(*-explicit-*)
-    /// @brief The same contents as `e`.
-    constexpr result(base e) : base(std::move(e)) { }  // NOLINT(*-explicit-*)
-
-    /// @brief Equal if both hold equal values or both hold equal errors. An exact match: through the base class,
-    /// `std::expected`'s own `==` would be ambiguous with its reversed form.
-    template <class L, class R>  // both deduced: only result == result, no conversion that competes with base's `==`
-        requires std::is_same_v<L, result> && std::is_same_v<R, result>
-    friend constexpr auto operator==(L const& a, R const& b) -> bool {
-        return static_cast<base const&>(a) == static_cast<base const&>(b);
-    }
-};
-#else
-/// @brief An error on its way into a result: `return failure(e);` (Rust's `Err`).
-template <class E>
-class failure {
-public:
-    /// @brief Holds `e`.
-    constexpr explicit failure(E e) : m_error(std::move(e)) { }
-    ///@{
     /// @brief The error.
-    constexpr auto error() & noexcept -> E& { return m_error; }
-    constexpr auto error() const& noexcept -> E const& { return m_error; }
-    constexpr auto error() && noexcept -> E&& { return std::move(m_error); }
-    ///@}
+    [[nodiscard]] constexpr auto error() & noexcept -> E& {
+        return m_error;
+    }
+
+    /// @brief The error.
+    [[nodiscard]] constexpr auto error() const& noexcept -> E const& {
+        return m_error;
+    }
+
+    /// @brief The error, moved out.
+    [[nodiscard]] constexpr auto error() && noexcept -> E&& {
+        return std::move(m_error);
+    }
 
 private:
     E m_error;
 };
-/// @brief Deduction guide.
+
+/// @brief `Err("odd")` holds a `char const*`; the result it goes into builds its own error from it.
 template <class E>
-failure(E) -> failure<E>;
+Err(E) -> Err<E>;
 
-/// @brief A value of `T` or an error `E`. `std::optional`'s C++17 interface, with an error in place of "empty".
 template <class T, class E>
-class result {
-    /// True if the catch-all constructor, assignment and `== value` take `U` as the value: anything but a result,
-    /// success, failure or `std::in_place`, which have their own overloads (without this, `result r2 = r1;` on a
-    /// non-const `r1` would pick the catch-all over the copy constructor). `std::optional`/`std::expected` guard alike.
-    template <class U, class V = traits::remove_cvref_t<U>>
-    static constexpr bool takes_as_value =
-        !traits::is_specialization_of_v<V, cp::util::result> && !traits::is_specialization_of_v<V, success> &&
-        !traits::is_specialization_of_v<V, failure> && !std::is_same_v<V, std::in_place_t>;
-    /// True if a result whose value and error arrive as `U` and `G` (cvref-qualified) converts in; implicit says
-    /// whether it does so implicitly.
-    template <class U, class G>
-    static constexpr bool converts = std::is_constructible_v<T, U> && std::is_constructible_v<E, G>;
-    template <class U, class G>
-    static constexpr bool implicit = std::is_convertible_v<U, T> && std::is_convertible_v<G, E>;
+class Result;
 
+namespace detail {
+
+/// @brief True for the `Err`s, which a result's value constructor and `==` must not take as the value.
+template <class U>
+inline constexpr bool is_err_v = false;
+
+template <class E>
+inline constexpr bool is_err_v<Err<E>> = true;
+
+/// @brief True for the results, which `==` against a value must not take as the value.
+template <class U>
+inline constexpr bool is_result_v = false;
+
+template <class T, class E>
+inline constexpr bool is_result_v<Result<T, E>> = true;
+
+}  // namespace detail
+
+/// @brief A `T`, or an error `E`.
+template <class T, class E>
+class Result {
 public:
     /// @brief Holds a value-initialised `T`.
-    constexpr result() = default;
-    /// @brief Holds `value`.
-    template <class U = T, std::enable_if_t<takes_as_value<U> && std::is_constructible_v<T, U&&>, int> = 0>
-    constexpr result(U&& value) : m_v(std::in_place_index<0>, std::forward<U>(value)) { }  // NOLINT(*-explicit-*)
-    /// @brief Holds the value of `s`.
-    template <class U, std::enable_if_t<std::is_constructible_v<T, U&&>, int> = 0>
-    constexpr result(success<U> s) : m_v(std::in_place_index<0>, std::move(s).value()) { }  // NOLINT(*-explicit-*)
-    /// @brief Holds a `T` built from `args`.
-    template <class... Args>
-    constexpr explicit result(std::in_place_t /*tag*/, Args&&... args)
-        : m_v(std::in_place_index<0>, std::forward<Args>(args)...) { }
-    /// @brief Holds the error of `f`.
-    template <class G>
-    constexpr result(failure<G> f) : m_v(std::in_place_index<1>, std::move(f).error()) { }  // NOLINT(*-explicit-*)
-    ///@{
-    /// @brief The value or error of `other`, converted; explicit unless both convert implicitly, as `std::expected`.
-    template <class U, class G, std::enable_if_t<converts<U const&, G const&> && implicit<U const&, G const&>, int> = 0>
-    constexpr result(result<U, G> const& other) : m_v(convert(other)) { }  // NOLINT(*-explicit-*)
-    template <class U, class G,
-              std::enable_if_t<converts<U const&, G const&> && !implicit<U const&, G const&>, int> = 0>
-    constexpr explicit result(result<U, G> const& other) : m_v(convert(other)) { }
-    template <class U, class G, std::enable_if_t<converts<U, G> && implicit<U, G>, int> = 0>
-    constexpr result(result<U, G>&& other) : m_v(convert(std::move(other))) { }  // NOLINT(*-explicit-*)
-    template <class U, class G, std::enable_if_t<converts<U, G> && !implicit<U, G>, int> = 0>
-    constexpr explicit result(result<U, G>&& other) : m_v(convert(std::move(other))) { }
-    ///@}
+    constexpr Result() = default;
 
-    /// @brief Now holds `value`.
-    template <class U = T, std::enable_if_t<takes_as_value<U> && std::is_constructible_v<T, U&&>, int> = 0>
-    auto operator=(U&& value) -> result& {
-        m_v.template emplace<0>(std::forward<U>(value));
-        return *this;
-    }
-    /// @brief Now holds the value of `s`.
-    template <class U>
-    auto operator=(success<U> s) -> result& {
-        m_v.template emplace<0>(std::move(s).value());
-        return *this;
-    }
-    /// @brief Now holds the error of `f`.
+    /// @brief Holds a `T` built from `value`; implicit when `U` converts to `T` implicitly.
+    template <class U = std::remove_cv_t<T>>
+        requires std::constructible_from<T, U&&>
+              && (!std::same_as<std::remove_cvref_t<U>, Result>)
+              && (!detail::is_err_v<std::remove_cvref_t<U>>)
+    explicit(!std::is_convertible_v<U&&, T>) constexpr Result(U&& value)
+        : m_value(std::in_place_index<0>, std::forward<U>(value)) { }
+
+    /// @brief Holds an `E` built from the error of `err`.
     template <class G>
-    auto operator=(failure<G> f) -> result& {
-        m_v.template emplace<1>(std::move(f).error());
-        return *this;
-    }
-    /// @brief Now holds a `T` built from `args`; returns it.
+        requires std::constructible_from<E, G const&>
+    explicit(!std::is_convertible_v<G const&, E>) constexpr Result(Err<G> const& err)
+        : m_value(std::in_place_index<1>, err.error()) { }
+
+    /// @brief Holds an `E` built from the error of `err`, moved out.
+    template <class G>
+        requires std::constructible_from<E, G&&>
+    explicit(!std::is_convertible_v<G&&, E>) constexpr Result(Err<G>&& err)
+        : m_value(std::in_place_index<1>, std::move(err).error()) { }
+
+    /// @brief Holds a `T` built in place from `args`.
     template <class... Args>
-    auto emplace(Args&&... args) -> T& {
-        return m_v.template emplace<0>(std::forward<Args>(args)...);
+        requires std::constructible_from<T, Args&&...>
+    explicit constexpr Result(std::in_place_t /*tag*/, Args&&... args)
+        : m_value(std::in_place_index<0>, std::forward<Args>(args)...) { }
+
+    /// @brief Holds an `E` built in place from `args`.
+    template <class... Args>
+        requires std::constructible_from<E, Args&&...>
+    explicit constexpr Result(in_place_err_t /*tag*/, Args&&... args)
+        : m_value(std::in_place_index<1>, std::forward<Args>(args)...) { }
+
+    /// @brief Replaces the contents with a `T` built in place from `args`; returns it.
+    template <class... Args>
+        requires std::constructible_from<T, Args&&...>
+    constexpr auto emplace(Args&&... args) -> T& {
+        return m_value.template emplace<0>(std::forward<Args>(args)...);
     }
-    ///@{
-    /// @brief Exchanges contents with `other`.
-    void swap(result& other) noexcept(std::is_nothrow_swappable_v<variant>) { m_v.swap(other.m_v); }
-    friend void swap(result& a, result& b) noexcept(noexcept(a.swap(b))) { a.swap(b); }
-    ///@}
 
     /// @brief True if it holds a value.
-    constexpr auto has_value() const noexcept -> bool { return m_v.index() == 0; }
-    /// @brief True if it holds a value.
-    constexpr explicit operator bool() const noexcept { return has_value(); }
+    [[nodiscard]] constexpr auto is_ok() const noexcept -> bool {
+        return m_value.index() == 0;
+    }
 
-    ///@{
-    /// @brief The value; only when there is one. Checked like `*` under `CP_CHECKS`.
-    constexpr auto value() & -> T& { return at<0>(m_v); }
-    constexpr auto value() const& -> T const& { return at<0>(m_v); }
-    constexpr auto value() && -> T&& { return std::move(at<0>(m_v)); }
-    constexpr auto value() const&& -> T const&& { return std::move(at<0>(m_v)); }
-    constexpr auto operator*() & -> T& { return at<0>(m_v); }
-    constexpr auto operator*() const& -> T const& { return at<0>(m_v); }
-    constexpr auto operator*() && -> T&& { return std::move(at<0>(m_v)); }
-    constexpr auto operator*() const&& -> T const&& { return std::move(at<0>(m_v)); }
-    constexpr auto operator->() -> T* { return &at<0>(m_v); }
-    constexpr auto operator->() const -> T const* { return &at<0>(m_v); }
-    ///@}
+    /// @brief True if it holds an error.
+    [[nodiscard]] constexpr auto is_err() const noexcept -> bool {
+        return m_value.index() == 1;
+    }
 
-    ///@{
-    /// @brief The error; only when there is no value.
-    constexpr auto error() & -> E& { return at<1>(m_v); }
-    constexpr auto error() const& -> E const& { return at<1>(m_v); }
-    constexpr auto error() && -> E&& { return std::move(at<1>(m_v)); }
-    constexpr auto error() const&& -> E const&& { return std::move(at<1>(m_v)); }
-    ///@}
+    /// @brief is_ok().
+    constexpr explicit operator bool() const noexcept {
+        return is_ok();
+    }
 
-    ///@{
-    /// @brief The value, or `fallback` if there is none.
+    /// @brief The value.
+    [[nodiscard]] constexpr auto unwrap() & -> T& {
+        CP_CHECK(is_ok());
+        return *std::get_if<0>(&m_value);
+    }
+
+    /// @brief The value.
+    [[nodiscard]] constexpr auto unwrap() const& -> T const& {
+        CP_CHECK(is_ok());
+        return *std::get_if<0>(&m_value);
+    }
+
+    /// @brief The value, moved out.
+    [[nodiscard]] constexpr auto unwrap() && -> T&& {
+        CP_CHECK(is_ok());
+        return std::move(*std::get_if<0>(&m_value));
+    }
+
+    /// @brief The error.
+    [[nodiscard]] constexpr auto unwrap_err() & -> E& {
+        CP_CHECK(is_err());
+        return *std::get_if<1>(&m_value);
+    }
+
+    /// @brief The error.
+    [[nodiscard]] constexpr auto unwrap_err() const& -> E const& {
+        CP_CHECK(is_err());
+        return *std::get_if<1>(&m_value);
+    }
+
+    /// @brief The error, moved out.
+    [[nodiscard]] constexpr auto unwrap_err() && -> E&& {
+        CP_CHECK(is_err());
+        return std::move(*std::get_if<1>(&m_value));
+    }
+
+    /// @brief The value, or a `T` built from `fallback` if there is an error.
+    template <class U = std::remove_cv_t<T>>
+    constexpr auto unwrap_or(U&& fallback) const& -> T {
+        return is_ok() ? *std::get_if<0>(&m_value) : static_cast<T>(std::forward<U>(fallback));
+    }
+
+    /// @brief The value moved out, or a `T` built from `fallback` if there is an error.
+    template <class U = std::remove_cv_t<T>>
+    constexpr auto unwrap_or(U&& fallback) && -> T {
+        return is_ok() ? std::move(*std::get_if<0>(&m_value)) : static_cast<T>(std::forward<U>(fallback));
+    }
+
+    /// @brief unwrap().
+    constexpr auto operator*() & -> T& {
+        return unwrap();
+    }
+
+    /// @brief unwrap().
+    constexpr auto operator*() const& -> T const& {
+        return unwrap();
+    }
+
+    /// @brief unwrap(), moved out.
+    constexpr auto operator*() && -> T&& {
+        return std::move(*this).unwrap();
+    }
+
+    /// @brief The value's members.
+    constexpr auto operator->() -> T* {
+        return std::addressof(unwrap());
+    }
+
+    /// @brief The value's members.
+    constexpr auto operator->() const -> T const* {
+        return std::addressof(unwrap());
+    }
+
+    /// @brief Equal if both hold equal values or both hold equal errors.
+    friend constexpr auto operator==(Result const& lhs, Result const& rhs) -> bool {
+        return lhs.m_value == rhs.m_value;
+    }
+
+    /// @brief True if `lhs` holds an error equal to that of `err`.
+    template <class G>
+    friend constexpr auto operator==(Result const& lhs, Err<G> const& err) -> bool {
+        return lhs.is_err() && *std::get_if<1>(&lhs.m_value) == err.error();
+    }
+
+    /// @brief True if `lhs` holds a value equal to `value`.
     template <class U>
-    constexpr auto value_or(U&& fallback) const& -> T {
-        return has_value() ? **this : static_cast<T>(std::forward<U>(fallback));
+        requires(!detail::is_result_v<U> && !detail::is_err_v<U>)
+    friend constexpr auto operator==(Result const& lhs, U const& value) -> bool {
+        return lhs.is_ok() && *std::get_if<0>(&lhs.m_value) == value;
     }
-    template <class U>
-    constexpr auto value_or(U&& fallback) && -> T {
-        return has_value() ? std::move(**this) : static_cast<T>(std::forward<U>(fallback));
-    }
-    ///@}
 
-    /// @brief Equal if it holds a value equal to `v`.
-    template <class U, std::enable_if_t<takes_as_value<U>, int> = 0>
-    friend constexpr auto operator==(result const& a, U const& v) -> bool {
-        return a.has_value() && static_cast<bool>(*a == v);
+    /// @brief Exchanges the contents of `lhs` and `rhs`.
+    friend constexpr void swap(Result& lhs, Result& rhs) noexcept(noexcept(lhs.m_value.swap(rhs.m_value))) {
+        lhs.m_value.swap(rhs.m_value);
     }
-#  if !defined(__cpp_impl_three_way_comparison)  // C++20 rewrites `!=` and the swapped `==` from the one above
-    ///@{
-    /// @brief Negated and swapped forms of the comparison above.
-    template <class U, std::enable_if_t<takes_as_value<U>, int> = 0>
-    friend constexpr auto operator==(U const& v, result const& a) -> bool {
-        return a == v;
-    }
-    template <class U, std::enable_if_t<takes_as_value<U>, int> = 0>
-    friend constexpr auto operator!=(result const& a, U const& v) -> bool {
-        return !(a == v);
-    }
-    template <class U, std::enable_if_t<takes_as_value<U>, int> = 0>
-    friend constexpr auto operator!=(U const& v, result const& a) -> bool {
-        return !(a == v);
-    }
-    ///@}
-#  endif
 
 private:
-    using variant = std::variant<T, E>;
+    friend struct std::hash<Result>;
 
-    template <class R>
-    static constexpr auto convert(R&& other) -> variant {
-        if (other.has_value()) return variant(std::in_place_index<0>, *std::forward<R>(other));
-        return variant(std::in_place_index<1>, std::forward<R>(other).error());
-    }
-
-    template <std::size_t I, class V>
-    static constexpr auto at(V& v) -> decltype(auto) {
-        detail::precondition(v.index() == I, I == 0 ? "result: no value" : "result: no error");
-        return *std::get_if<I>(&v);
-    }
-
-    variant m_v;
+    std::variant<T, E> m_value;
 };
 
 /// @brief Success, or an error `E`.
 template <class E>
-class result<void, E> {
+class Result<void, E> {
 public:
     /// @brief Success.
-    constexpr result() = default;
+    constexpr Result() noexcept = default;
+
     /// @brief Success.
-    constexpr result(success<void> /*s*/) noexcept { }  // NOLINT(*-explicit-*)
-    /// @brief Success (as `std::expected<void, E>(std::in_place)`).
-    constexpr explicit result(std::in_place_t /*tag*/) noexcept { }
-    /// @brief Holds the error of `f`.
+    explicit constexpr Result(std::in_place_t /*tag*/) noexcept { }
+
+    /// @brief Holds an `E` built from the error of `err`.
     template <class G>
-    constexpr result(failure<G> f) : m_error(std::move(f).error()) { }  // NOLINT(*-explicit-*)
-    ///@{
-    /// @brief Success, or the error of `other` converted; explicit unless it converts implicitly, as `std::expected`.
-    template <class G, std::enable_if_t<std::is_convertible_v<G const&, E>, int> = 0>
-    constexpr result(result<void, G> const& other) : m_error(convert(other)) { }  // NOLINT(*-explicit-*)
-    template <class G,
-              std::enable_if_t<std::is_constructible_v<E, G const&> && !std::is_convertible_v<G const&, E>, int> = 0>
-    constexpr explicit result(result<void, G> const& other) : m_error(convert(other)) { }
-    template <class G, std::enable_if_t<std::is_convertible_v<G, E>, int> = 0>
-    constexpr result(result<void, G>&& other) : m_error(convert(std::move(other))) { }  // NOLINT(*-explicit-*)
-    template <class G, std::enable_if_t<std::is_constructible_v<E, G> && !std::is_convertible_v<G, E>, int> = 0>
-    constexpr explicit result(result<void, G>&& other) : m_error(convert(std::move(other))) { }
-    ///@}
+        requires std::constructible_from<E, G const&>
+    explicit(!std::is_convertible_v<G const&, E>) constexpr Result(Err<G> const& err)
+        : m_error(std::in_place, err.error()) { }
+
+    /// @brief Holds an `E` built from the error of `err`, moved out.
+    template <class G>
+        requires std::constructible_from<E, G&&>
+    explicit(!std::is_convertible_v<G&&, E>) constexpr Result(Err<G>&& err)
+        : m_error(std::in_place, std::move(err).error()) { }
+
+    /// @brief Holds an `E` built in place from `args`.
+    template <class... Args>
+        requires std::constructible_from<E, Args&&...>
+    explicit constexpr Result(in_place_err_t /*tag*/, Args&&... args)
+        : m_error(std::in_place, std::forward<Args>(args)...) { }
 
     /// @brief Now success.
-    auto operator=(success<void> /*s*/) noexcept -> result& {
+    constexpr void emplace() noexcept {
         m_error.reset();
-        return *this;
     }
-    /// @brief Now holds the error of `f`.
-    template <class G>
-    auto operator=(failure<G> f) -> result& {
-        m_error = std::move(f).error();
-        return *this;
-    }
-    /// @brief Now success.
-    void emplace() noexcept { m_error.reset(); }
-    ///@{
-    /// @brief Exchanges contents with `other`.
-    void swap(result& other) noexcept(std::is_nothrow_swappable_v<E>) { m_error.swap(other.m_error); }
-    friend void swap(result& a, result& b) noexcept(noexcept(a.swap(b))) { a.swap(b); }
-    ///@}
 
     /// @brief True on success.
-    constexpr auto has_value() const noexcept -> bool { return !m_error.has_value(); }
-    /// @brief True on success.
-    constexpr explicit operator bool() const noexcept { return has_value(); }
-    ///@{
-    /// @brief Nothing; only on success.
-    constexpr void value() const { detail::precondition(has_value(), "result: no value"); }
-    constexpr void operator*() const { value(); }
-    ///@}
-    ///@{
-    /// @brief The error; only on failure.
-    constexpr auto error() & -> E& {
-        checked_error();
-        return *m_error;
+    [[nodiscard]] constexpr auto is_ok() const noexcept -> bool {
+        return !m_error.has_value();
     }
-    constexpr auto error() const& -> E const& {
-        checked_error();
-        return *m_error;
+
+    /// @brief True if it holds an error.
+    [[nodiscard]] constexpr auto is_err() const noexcept -> bool {
+        return m_error.has_value();
     }
-    constexpr auto error() && -> E&& {
-        checked_error();
-        return std::move(*m_error);
+
+    /// @brief is_ok().
+    constexpr explicit operator bool() const noexcept {
+        return is_ok();
     }
-    ///@}
+
+    /// @brief Nothing; stops the program under CP_DEBUG if it holds an error.
+    constexpr void unwrap() const {
+        CP_CHECK(is_ok());
+    }
+
+    /// @brief The error.
+    [[nodiscard]] constexpr auto unwrap_err() & -> E& {
+        CP_CHECK(is_err());
+        return *m_error;  // NOLINT(bugprone-unchecked-optional-access): CP_CHECK above
+    }
+
+    /// @brief The error.
+    [[nodiscard]] constexpr auto unwrap_err() const& -> E const& {
+        CP_CHECK(is_err());
+        return *m_error;  // NOLINT(bugprone-unchecked-optional-access): CP_CHECK above
+    }
+
+    /// @brief The error, moved out.
+    [[nodiscard]] constexpr auto unwrap_err() && -> E&& {
+        CP_CHECK(is_err());
+        return std::move(*m_error);  // NOLINT(bugprone-unchecked-optional-access): CP_CHECK above
+    }
+
+    /// @brief Equal if both succeeded or both hold equal errors.
+    friend constexpr auto operator==(Result const& lhs, Result const& rhs) -> bool {
+        return lhs.m_error == rhs.m_error;
+    }
+
+    /// @brief True if `lhs` holds an error equal to that of `err`.
+    template <class G>
+    friend constexpr auto operator==(Result const& lhs, Err<G> const& err) -> bool {
+        return lhs.m_error == err.error();
+    }
+
+    /// @brief Exchanges the contents of `lhs` and `rhs`.
+    friend constexpr void swap(Result& lhs, Result& rhs) noexcept(noexcept(lhs.m_error.swap(rhs.m_error))) {
+        lhs.m_error.swap(rhs.m_error);
+    }
 
 private:
-    constexpr void checked_error() const { detail::precondition(m_error.has_value(), "result: no error"); }
+    friend struct std::hash<Result>;
 
-    template <class R>
-    static constexpr auto convert(R&& other) -> std::optional<E> {
-        if (other.has_value()) return std::nullopt;
-        return std::optional<E>(std::in_place, std::forward<R>(other).error());
-    }
-
-    std::optional<E> m_error;  // empty on success
+    std::optional<E> m_error;  // none on success
 };
-
-/// @brief Equal if both hold equal values (or both succeeded, for `void`) or both hold equal errors.
-template <class T, class E, class U, class G>
-constexpr auto operator==(result<T, E> const& a, result<U, G> const& b) -> bool {
-    if (a.has_value() != b.has_value()) return false;
-    if (!a.has_value()) return static_cast<bool>(a.error() == b.error());
-    if constexpr (std::is_void_v<T>) {
-        return true;
-    } else {
-        return static_cast<bool>(*a == *b);
-    }
-}
-/// @brief Equal if `r` holds an error equal to `f`'s.
-template <class T, class E, class G>
-constexpr auto operator==(result<T, E> const& r, failure<G> const& f) -> bool {
-    return !r.has_value() && static_cast<bool>(r.error() == f.error());
-}
-#  if !defined(__cpp_impl_three_way_comparison)  // C++20 rewrites `!=` and the swapped `==` from the ones above
-///@{
-/// @brief Negated and swapped forms of the comparisons above.
-template <class T, class E, class U, class G>
-constexpr auto operator!=(result<T, E> const& a, result<U, G> const& b) -> bool {
-    return !(a == b);
-}
-template <class T, class E, class G>
-constexpr auto operator==(failure<G> const& f, result<T, E> const& r) -> bool {
-    return r == f;
-}
-template <class T, class E, class G>
-constexpr auto operator!=(result<T, E> const& r, failure<G> const& f) -> bool {
-    return !(r == f);
-}
-template <class T, class E, class G>
-constexpr auto operator!=(failure<G> const& f, result<T, E> const& r) -> bool {
-    return !(r == f);
-}
-///@}
-#  endif
-#endif
 
 }  // namespace cp::util
 
-/// @brief Hash of a result: of its value, or of its error.
+/// @brief Hash of a result: of its value or its error, told apart.
 template <class T, class E>
-struct std::hash<cp::util::result<T, E>> {
-    /// @brief Hash of `r`.
-    auto operator()(cp::util::result<T, E> const& r) const -> std::size_t {
-        if (!r) return std::hash<E>{}(r.error());
+struct std::hash<cp::util::Result<T, E>> {
+    /// @brief Hash of `held`.
+    auto operator()(cp::util::Result<T, E> const& held) const -> std::size_t {
         if constexpr (std::is_void_v<T>) {
-            return 0;
+            return std::hash<std::optional<E>> {}(held.m_error);
         } else {
-            return std::hash<T>{}(*r);
+            return std::hash<std::variant<T, E>> {}(held.m_value);
         }
     }
 };

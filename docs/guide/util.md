@@ -1,47 +1,87 @@
-# util: result
+# util: Option and Result
 
-`#include "cp/util/util.hpp"`. `util::result<T, E>` holds a value of `T` or an error `E`, like Rust's
-`Result<T, E>`; `util::success(x)` and `util::failure(e)` make one, and a plain value converts in too. Every
-`io::read` returns one.
+`#include "cp/util/util.hpp"`. When a function may have no answer, or may fail, say so in its return type instead
+of a sentinel such as `-1` or a `bool` out-parameter: `util::Option<T>` is a value or nothing, `util::Result<T, E>`
+a value or an error that says why. Their interface is Rust's `Option` and `Result`; underneath they are
+`std::optional` and `std::variant`, so they cost what those cost. Every `io::read` returns a `Result`.
 
-<!-- example: result.cpp -->
+<!-- example: util.cpp -->
 ```cpp
-// util::result: a value or an error, like Rust's Result; success and failure build one.
-#include "cp/io/io.hpp"
+// util::Option and util::Result: a value or nothing, and a value or an error, as in Rust.
 #include "cp/util/util.hpp"
+
 #include <string>
+#include <vector>
+
+#include "cp/io/io.hpp"
 using namespace cp;
 
-auto safe_div(long long a, long long b) -> util::result<long long, std::string> {
-    if (b == 0) return util::failure(std::string("division by zero"));
-    return util::success(a / b);              // or just `return a / b;`
+auto find(std::vector<int> const& values, int target) -> util::Option<int> {
+    for (int i = 0; i < std::ssize(values); ++i) {
+        if (values[i] == target) {
+            return i;
+        }
+    }
+    return util::None;
 }
 
-int main() {
-    auto q = safe_div(7, 2);
-    auto z = safe_div(1, 0);
-    if (q) io::writeln(*q);                   // 3
-    if (!z) io::writeln(z.error());           // division by zero
-    io::writeln(z.value_or(-1));              // -1
+auto divide(long long dividend, long long divisor) -> util::Result<long long, std::string> {
+    if (divisor == 0) {
+        return util::Err("division by zero");
+    }
+    return dividend / divisor;
+}
+
+auto main() -> int {
+    std::vector<int> values { 3, 1, 4 };
+    if (auto at = find(values, 4)) {
+        io::writeln(*at);  // 2
+    }
+    io::writeln(find(values, 9).unwrap_or(-1));  // -1
+
+    auto quotient = divide(1, 0);
+    if (quotient.is_err()) {
+        io::writeln(quotient.unwrap_err());  // division by zero
+    }
+    io::writeln(quotient.unwrap_or(0));  // 0
 }
 ```
 
-| Member | Result |
+## Option
+
+| | |
 |---|---|
-| `has_value()`, `explicit operator bool` | true when it holds a value |
-| `*r`, `r->`, `value()` | the value (only when there is one) |
-| `error()` | the error (only when there is none) |
-| `value_or(x)` | the value, or `x` |
-| `emplace(args...)`, assignment from a value, a `success` or a `failure` | change the contents |
-| `swap`, `==`, `!=`, `std::hash` | as for `std::optional` |
+| `Option<int> x = 5;`, `= util::None` | a value, or nothing |
+| `is_some()`, `is_none()`, `if (x)` | whether there is a value |
+| `unwrap()`, `*x`, `x->` | the value |
+| `unwrap_or(d)` | the value, or `d` |
+| `Option<T>(std::in_place, args...)`, `emplace(args...)` | a value built in place, for types that cannot be moved |
+| `==` (an option, `None` or a value), `swap`, `std::hash` | by the value |
 
-`result<void, E>` is success or an error: `return util::success();`.
+`Option<T&>` refers to an object instead of holding one: `util::Option<io::writer&> tied = io::out;`. It is a
+single pointer; `==` and `std::hash` look at the object it refers to.
 
-## Across standards
+## Result
 
-From C++23 `result` is a `std::expected<T, E>` and `failure` a `std::unexpected<E>`, so every member of
-`std::expected` is there, including `and_then`, `transform`, `or_else` and `transform_error` (they return
-`std::expected`). Before C++23 `result` is cp's own class with `std::optional`'s interface, without those.
+| | |
+|---|---|
+| `Result<int, E> r = 5;`, `= util::Err(e)` | a value, or an error |
+| `is_ok()`, `is_err()`, `if (r)` | whether there is a value |
+| `unwrap()`, `*r`, `r->` | the value |
+| `unwrap_err()` | the error |
+| `unwrap_or(d)` | the value, or `d` |
+| `Result<T, E>(std::in_place, args...)`, `(util::in_place_err, args...)`, `emplace(args...)` | a value or an error built in place, for types that cannot be moved |
+| `==` (a result, a value or an `Err`), `swap`, `std::hash` | by the contents |
 
-`*r` on an error is a bug. Before C++23 with checks on, the program ends with `result: no value` and the line; from C++23,
-`value()` throws `std::bad_expected_access`, as `std::expected` does.
+`Result<void, E>` is success or an error: `return {};` or `return util::Err(e);`.
+
+## When there is nothing to unwrap
+
+`unwrap()`, `*` and `->` on `None` or on an error, and `unwrap_err()` on a value, are bugs. Under `CP_DEBUG` the
+program stops with `check failed` and the line in cp's header; without it they are undefined behaviour, as with
+`std::optional`. Check first with `if`, or use `unwrap_or`.
+
+## Why not std::optional and std::expected
+
+`std::optional` cannot hold a reference before C++26, `std::expected` exists only from C++23, and its
+`[[nodiscard]]` would make every `io::read(x);` a warning.

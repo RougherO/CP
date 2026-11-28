@@ -1,0 +1,7 @@
+---
+InheritParentConfig: true
+Checks:
+  - -google-build-using-namespace  # solutions open cp's namespaces
+  - -misc-const-correctness
+  - -misc-use-internal-linkage     # a solution is one file
+...

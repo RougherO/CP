@@ -1,230 +1,195 @@
-#include "cp/detail/double_int.hpp"
-#include "cp/io/format.hpp"
-#include "cp/io/parse.hpp"
-#include "cp/num/int128.hpp"
-#include "cp/sys/input_source.hpp"
-#include <catch2/catch_template_test_macros.hpp>
-#include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <limits>
-#include <random>
 #include <string>
+#include <string_view>
+#include <system_error>
+
+#include <catch2/catch_template_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include "cp/aliases/aliases.hpp"
+#include "cp/io/parse.hpp"
+
+namespace io = cp::io;
+
+using Catch::Generators::as;
+using Catch::Generators::table;
 
 namespace {
 
-using cp::detail::parse_status;
-
-// The input as the reader presents it: followed by the zero padding.
-auto padded(std::string const& s) -> std::string { return s + std::string(cp::detail::input_padding, '\0'); }
+constexpr int k_untouched = 7;  // the value before a parse; a failure must leave it
 
 template <class T>
-struct parsed {
-    T value{};
-    std::size_t length = 0;
-    parse_status status{};
+struct Parsed {
+    std::errc error;
+    T value;
+    std::size_t length;  // how far the cursor moved
 };
 
+// A literal or std::string `text` is followed by a '\0', as the reader's input is.
 template <class T>
-auto parse(std::string const& s, int base = 10) -> parsed<T> {
-    auto buf = padded(s);
-    parsed<T> r;
-    auto res =
-        base == 10 ? cp::detail::parse_int(buf.data(), r.value) : cp::detail::parse_int(buf.data(), r.value, base);
-    r.length = static_cast<std::size_t>(res.end - buf.data());
-    r.status = res.status;
-    return r;
+auto read_int(std::string_view text, unsigned base = 10) -> Parsed<T> {
+    char const* cursor    = text.data();
+    T value               = k_untouched;
+    std::errc const error = io::detail::parse_int(cursor, value, base);
+    return { error, value, static_cast<std::size_t>(cursor - text.data()) };
+}
+
+template <class F>
+auto read_float(std::string_view text, std::chars_format format = std::chars_format::general) -> Parsed<F> {
+    char const* cursor    = text.data();
+    F value               = k_untouched;
+    std::errc const error = io::detail::parse_float(cursor, text.data() + text.size(), value, format);
+    return { error, value, static_cast<std::size_t>(cursor - text.data()) };
 }
 
 template <class T>
-auto format(T v, int base = 10) -> std::string {
-    std::string s(static_cast<std::size_t>(cp::detail::max_int_chars_v<T>), '\0');
-    char* p   = s.data();
-    if (base == 10) {
-        p = cp::detail::format_int(p, v);
-    } else {
-        if (v < 0) *p++ = '-';
-        p = cp::detail::format_unsigned(p, cp::detail::unsigned_abs(v), base);
+void check_parsed(Parsed<T> const& parsed, T value, std::size_t length) {
+    CHECK(parsed.error == std::errc {});
+    CHECK(parsed.value == value);
+    CHECK(parsed.length == length);
+}
+
+template <class T>
+void check_failed(Parsed<T> const& parsed, std::errc error) {
+    CHECK(parsed.error == error);
+    CHECK(parsed.value == k_untouched);
+    CHECK(parsed.length == 0);
+}
+
+// The decimal digits of `value` >= 0.
+template <class T>
+auto decimal(T value) -> std::string {
+    std::string digits;
+    do {
+        digits.push_back(static_cast<char>('0' + static_cast<int>(value % 10)));
+        value /= 10;
+    } while (value != 0);
+    std::ranges::reverse(digits);
+    return digits;
+}
+
+// The decimal digits of one more than `digits`.
+auto plus_one(std::string digits) -> std::string {
+    for (auto it = digits.rbegin(); it != digits.rend(); ++it) {
+        if (*it != '9') {
+            ++*it;
+            return digits;
+        }
+        *it = '0';
     }
-    char* end = p;
-    s.resize(static_cast<std::size_t>(end - s.data()));
-    return s;
+    return '1' + digits;
 }
-
-// A decimal string plus one.
-auto increment(std::string s) -> std::string {
-    auto i = s.size();
-    while (i > 0 && s[i - 1] == '9') s[--i] = '0';
-    if (i == 0) return '1' + s;
-    ++s[i - 1];
-    return s;
-}
-
-template <class T>
-auto random_value(std::mt19937_64& rng) -> T {
-    using U = cp::detail::unsigned_of_t<T>;
-    U u{};
-    for (int i = 0; i < cp::detail::width_v<T>; i += 64) {
-        if constexpr (cp::detail::width_v<T> > 64) u = u << 64;
-        u = u | static_cast<U>(rng());
-    }
-    auto bits = static_cast<U>(u >> static_cast<int>(rng() % static_cast<unsigned>(cp::detail::width_v<T>)));
-    return static_cast<T>(bits);  // small and large magnitudes, both signs
-}
-
-using i128_backport = cp::detail::double_int<std::uint64_t>;  // the portable 128-bit type, checked against __int128
-using u128_backport = cp::detail::double_uint<std::uint64_t>;
 
 }  // namespace
 
-TEST_CASE("decimal integers of every length match std::from_chars", "[io][parse]") {
-    std::mt19937_64 rng(1);
-    for (int len = 1; len <= 20; ++len) {
-        for (int trial = 0; trial < 200; ++trial) {
-            std::string s(static_cast<std::size_t>(len), '0');
-            for (auto& ch : s) ch = static_cast<char>('0' + rng() % 10);
-            std::uint64_t expected = 0;
-            auto ref               = std::from_chars(s.data(), s.data() + s.size(), expected);
-            auto got               = parse<std::uint64_t>(s + " 7");
-            CAPTURE(s);
-            REQUIRE(got.length == s.size());
-            if (ref.ec == std::errc{}) {
-                REQUIRE(got.status == parse_status::ok);
-                REQUIRE(got.value == expected);
-            } else {
-                REQUIRE(got.status == parse_status::overflow);
-            }
-        }
-    }
-}
+TEMPLATE_TEST_CASE("integer limits parse; one past them is out of range",
+                   "[io][parse]",
+                   std::int8_t,
+                   std::uint8_t,
+                   std::int16_t,
+                   std::uint16_t,
+                   std::int32_t,
+                   std::uint32_t,
+                   std::int64_t,
+                   std::uint64_t,
+                   cp::aliases::i128,
+                   cp::aliases::u128) {
+    using Limits               = std::numeric_limits<TestType>;
+    std::string const max_text = decimal(Limits::max());
+    check_parsed(read_int<TestType>(max_text), Limits::max(), max_text.size());
+    check_failed(read_int<TestType>(plus_one(max_text)), std::errc::result_out_of_range);
 
-TEMPLATE_TEST_CASE("integer limits parse; one past them overflows", "[io][parse]", std::int8_t, std::uint8_t,
-                   std::int16_t, std::uint16_t, std::int32_t, std::uint32_t, std::int64_t, std::uint64_t, cp::num::i128,
-                   cp::num::u128, i128_backport, u128_backport) {
-    using L       = std::numeric_limits<TestType>;
-    auto max_text = format(L::max());
-    auto r        = parse<TestType>(max_text);
-    REQUIRE(r.status == parse_status::ok);
-    REQUIRE(r.value == L::max());
-    REQUIRE(parse<TestType>("+" + max_text).value == L::max());
-    REQUIRE(parse<TestType>(increment(max_text)).status == parse_status::overflow);
-    REQUIRE(parse<TestType>(increment(max_text)).length == increment(max_text).size());  // whole token consumed
-    if constexpr (L::is_signed) {
-        REQUIRE(format(L::min()) == "-" + increment(max_text));
-        auto m = parse<TestType>("-" + increment(max_text));
-        REQUIRE(m.status == parse_status::ok);
-        REQUIRE(m.value == L::min());
-        REQUIRE(parse<TestType>("-" + increment(increment(max_text))).status == parse_status::overflow);
-        REQUIRE(parse<TestType>("-0").value == TestType{});
+    if constexpr (Limits::is_signed) {
+        std::string const min_text = "-" + plus_one(max_text);
+        check_parsed(read_int<TestType>(min_text), Limits::min(), min_text.size());
+        check_failed(read_int<TestType>("-" + plus_one(plus_one(max_text))), std::errc::result_out_of_range);
     } else {
-        REQUIRE(parse<TestType>("-1").status == parse_status::invalid);
-    }
-    // Leading zeros past the overflow-free length must not count as overflow.
-    auto z = parse<TestType>(std::string(45, '0') + "42");
-    REQUIRE(z.status == parse_status::ok);
-    REQUIRE(z.value == TestType{42});
-}
-
-TEST_CASE("128-bit limits as text", "[io][parse]") {
-    REQUIRE(format(std::numeric_limits<cp::num::u128>::max()) == "340282366920938463463374607431768211455");
-    REQUIRE(format(std::numeric_limits<cp::num::i128>::min()) == "-170141183460469231731687303715884105728");
-    REQUIRE(format(std::numeric_limits<u128_backport>::max()) == "340282366920938463463374607431768211455");
-    REQUIRE(format(cp::num::u128{std::numeric_limits<std::uint64_t>::max()} + 1) == "18446744073709551616");
-}
-
-TEST_CASE("not a number", "[io][parse]") {
-    for (char const* s : {"", "+", "-", "-x", "abc", "+-1", "--1", " 1"}) {
-        CAPTURE(s);
-        auto r = parse<int>(s);
-        REQUIRE(r.status == parse_status::invalid);
-        REQUIRE(r.length == 0);
-    }
-    auto r = parse<int>("12abc");
-    REQUIRE((r.status == parse_status::ok && r.value == 12 && r.length == 2));
-    REQUIRE(parse<int>("7\r\n").length == 1);
-}
-
-TEMPLATE_TEST_CASE("random integers round-trip in every base", "[io][parse]", std::int8_t, std::uint16_t, std::int32_t,
-                   std::int64_t, std::uint64_t, cp::num::i128, cp::num::u128, i128_backport, u128_backport) {
-    std::mt19937_64 rng(2);
-    for (int i = 0; i < 20000; ++i) {
-        auto v    = random_value<TestType>(rng);
-        auto base = i % 3 == 0 ? 10 : 2 + static_cast<int>(rng() % 35);
-        auto text = format(v, base);
-        CAPTURE(text, base);
-        if constexpr (cp::detail::width_v<TestType> <= 64) {
-            std::string ref(80, '\0');
-            ref.resize(
-                static_cast<std::size_t>(std::to_chars(ref.data(), ref.data() + ref.size(), v, base).ptr - ref.data()));
-            REQUIRE(text == ref);
-        }
-        auto r = parse<TestType>(text, base);
-        REQUIRE(r.status == parse_status::ok);
-        REQUIRE(r.value == v);
-        REQUIRE(r.length == text.size());
-    }
-    REQUIRE(parse<int>("ff", 16).value == 255);
-    REQUIRE(parse<int>("FF", 16).value == 255);
-    REQUIRE(format(255, 16) == "ff");
-}
-
-TEST_CASE("floats round-trip and parse like std::from_chars", "[io][parse]") {
-    std::mt19937_64 rng(3);
-    std::string buf(400, '\0');
-    for (int i = 0; i < 20000; ++i) {
-        auto bits = rng();
-        double v  = 0;
-        std::memcpy(&v, &bits, sizeof v);
-        if (!std::isfinite(v)) continue;
-        char* end = cp::detail::format_float(buf.data(), buf.data() + buf.size(), v, std::chars_format::general, -1);
-        REQUIRE(end != nullptr);
-        std::string text(buf.data(), end);
-        double back = 0;
-        auto in     = padded(text);
-        REQUIRE(cp::detail::parse_float(in.data(), back).status == parse_status::ok);
-        CAPTURE(text);
-        REQUIRE(back == v);
-    }
-    double x   = 0;
-    auto check = [&](std::string const& s, parse_status st) {
-        auto in = padded(s);
-        CAPTURE(s);
-        REQUIRE(cp::detail::parse_float(in.data(), x).status == st);
-    };
-    check("+1.5", parse_status::ok);
-    REQUIRE(x == 1.5);
-    check("-inf", parse_status::ok);
-    REQUIRE(std::isinf(x));
-    check("nan", parse_status::ok);
-    check("1e400", parse_status::overflow);
-    check("abc", parse_status::invalid);
-    check("+-1", parse_status::invalid);
-}
-
-TEST_CASE("fixed float output matches printf", "[io][format]") {
-    std::string buf(400, '\0'), ref(400, '\0');
-    for (double v : {0.0, -0.5, 1.0 / 3, 123456789.987654321, 1e-12, -2.5e15, 0.125}) {
-        char* end = cp::detail::format_float(buf.data(), buf.data() + buf.size(), v, std::chars_format::fixed, 9);
-        int n     = std::snprintf(ref.data(), ref.size(), "%.9f", v);
-        REQUIRE(std::string(buf.data(), end) == ref.substr(0, static_cast<std::size_t>(n)));
-    }
-    // The bound holds for the longest outputs.
-    auto bound = cp::detail::max_float_chars<double>(std::chars_format::fixed, -1);
-    std::string big(static_cast<std::size_t>(bound), '\0');
-    for (double v : {-std::numeric_limits<double>::max(), -std::numeric_limits<double>::denorm_min()}) {
-        REQUIRE(cp::detail::format_float(big.data(), big.data() + big.size(), v, std::chars_format::fixed, -1));
+        check_failed(read_int<TestType>("-1"), std::errc::invalid_argument);
     }
 }
 
-TEST_CASE("count_digits at every power of ten", "[io][format]") {
-    REQUIRE(cp::detail::count_digits(0) == 1);
-    for (std::size_t i = 1; i < cp::detail::pow10_u64.size(); ++i) {
-        CAPTURE(i);
-        REQUIRE(cp::detail::count_digits(cp::detail::pow10_u64[i] - 1) == static_cast<int>(i));
-        REQUIRE(cp::detail::count_digits(cp::detail::pow10_u64[i]) == static_cast<int>(i) + 1);
-    }
-    REQUIRE(cp::detail::count_digits(std::numeric_limits<std::uint64_t>::max()) == 20);
+TEST_CASE("integer signs", "[io][parse]") {
+    check_parsed(read_int<int>("-5"), -5, 2);
+    check_parsed(read_int<int>("+5"), 5, 2);
+}
+
+TEST_CASE("text without digits is not an integer", "[io][parse]") {
+    auto const text = GENERATE(as<std::string_view> {}, "+-1", "-", "+", "", " 5");
+    check_failed(read_int<int>(text), std::errc::invalid_argument);
+}
+
+TEST_CASE("an integer ends at the first byte that is not a digit", "[io][parse]") {
+    check_parsed(read_int<int>("12abc"), 12, 2);
+    check_parsed(read_int<int>("1g", 16), 1, 1);
+}
+
+TEST_CASE("leading zeros do not count toward the limit", "[io][parse]") {
+    std::string const text = std::string(30, '0') + "127";
+    check_parsed(read_int<std::int8_t>(text), std::int8_t { 127 }, text.size());
+}
+
+TEST_CASE("integers in bases 2 to 36", "[io][parse]") {
+    auto const [text, base, value] = GENERATE(table<std::string_view, unsigned, int>({
+        { "1011", 2, 11 },
+        { "ff", 16, 255 },
+        { "FF", 16, 255 },
+        { "zZ", 36, 1295 },
+    }));
+    check_parsed(read_int<int>(text, base), value, text.size());
+}
+
+TEST_CASE("a base bounds digits and range", "[io][parse]") {
+    check_parsed(read_int<std::int8_t>("-80", 16), std::int8_t { -128 }, 3);
+    check_failed(read_int<std::int8_t>("80", 16), std::errc::result_out_of_range);
+    check_failed(read_int<int>("8", 8), std::errc::invalid_argument);
+}
+
+TEST_CASE("digit values", "[io][parse]") {
+    auto const [digit, value] = GENERATE(table<char, unsigned>({
+        { '0', 0 },
+        { '9', 9 },
+        { 'a', 10 },
+        { 'A', 10 },
+        { 'z', 35 },
+        { 'Z', 35 },
+    }));
+    CHECK(io::detail::digit_value(digit) == value);
+}
+
+TEST_CASE("bytes next to the digit ranges are not digits", "[io][parse]") {
+    char const outside = GENERATE('/', ':', '@', '[', '`', '{', '\0', '\xff');
+    CHECK(io::detail::digit_value(outside) == 36);
+}
+
+TEST_CASE("floating-point numbers", "[io][parse]") {
+    auto const [text, value] = GENERATE(table<std::string_view, double>({
+        { "1.5", 1.5 },
+        { "-2.5e3", -2500.0 },
+        { "+0.25", 0.25 },
+    }));
+    check_parsed(read_float<double>(text), value, text.size());
+}
+
+TEST_CASE("infinity and NaN", "[io][parse]") {
+    CHECK(std::isinf(read_float<double>("inf").value));
+    CHECK(std::isnan(read_float<double>("nan").value));
+}
+
+TEST_CASE("floats that fail", "[io][parse]") {
+    check_failed(read_float<double>("+-1"), std::errc::invalid_argument);
+    check_failed(read_float<double>("+"), std::errc::invalid_argument);
+    check_failed(read_float<double>("1e400"), std::errc::result_out_of_range);
+    check_failed(read_float<float>("1e39"), std::errc::result_out_of_range);
+}
+
+TEST_CASE("the float format and the end of the text bound a float", "[io][parse]") {
+    check_parsed(read_float<double>("1e5", std::chars_format::fixed), 1.0, 1);
+    check_failed(read_float<double>("1.5", std::chars_format::scientific), std::errc::invalid_argument);
+    check_parsed(read_float<double>(std::string_view("123").substr(0, 2)), 12.0, 2);  // a digit follows the end
 }

@@ -1,59 +1,104 @@
 #pragma once
 // Descriptor, pipe and child-process helpers for the I/O tests (POSIX and Windows).
-#include "cp/sys/output_sink.hpp"
-#include <catch2/catch_test_macros.hpp>
 #include <csignal>
 #include <cstdio>
 #include <memory>
 #include <string>
 #include <utility>
-#if CP_OS_POSIX
+
+#include <catch2/catch_test_macros.hpp>
+
+#ifndef _WIN32
 #  include <sys/wait.h>
 #  include <unistd.h>
 #else
-#  include <catch2/interfaces/catch_interfaces_capture.hpp>
 #  include <chrono>
 #  include <condition_variable>
-#  include <mutex>
-#  include <thread>
 #  include <cstdlib>
+#  include <mutex>
+#  include <string_view>
+#  include <thread>
+
 #  include <fcntl.h>
 #  include <io.h>
-#  include <string_view>
 #  include <windows.h>
+
+#  include <catch2/interfaces/catch_interfaces_capture.hpp>
 #endif
 
 namespace test {
 
 // The few descriptor calls the tests need, under their POSIX and Windows names.
-#if CP_OS_POSIX
-inline auto fd_of(std::FILE* f) -> int { return fileno(f); }
-inline auto seek(int fd, long pos) -> long { return static_cast<long>(::lseek(fd, pos, SEEK_SET)); }
-inline auto make_pipe(int (&fds)[2]) -> bool { return ::pipe(fds) == 0; }  // NOLINT(modernize-avoid-c-arrays)
-inline void close_fd(int fd) { ::close(fd); }
-inline auto page_size() -> std::size_t { return static_cast<std::size_t>(::sysconf(_SC_PAGESIZE)); }
-#else
-inline auto fd_of(std::FILE* f) -> int { return _fileno(f); }
-inline auto seek(int fd, long pos) -> long { return ::_lseek(fd, pos, SEEK_SET); }
-inline auto make_pipe(int (&fds)[2]) -> bool { return ::_pipe(fds, 1 << 16, _O_BINARY) == 0; }  // NOLINT
-inline void close_fd(int fd) { ::_close(fd); }
+#ifndef _WIN32
+inline auto fd_of(std::FILE* f) -> int {
+    return fileno(f);
+}
+
+inline auto seek(int fd, long pos) -> long {
+    return static_cast<long>(::lseek(fd, pos, SEEK_SET));
+}
+
+inline auto make_pipe(int (&fds)[2]) -> bool {
+    return ::pipe(fds) == 0;
+}  // NOLINT(modernize-avoid-c-arrays)
+
+inline void close_fd(int fd) {
+    ::close(fd);
+}
+
 inline auto page_size() -> std::size_t {
-    SYSTEM_INFO info{};
+    return static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
+}
+#else
+inline auto fd_of(std::FILE* f) -> int {
+    return _fileno(f);
+}
+
+inline auto seek(int fd, long pos) -> long {
+    return ::_lseek(fd, pos, SEEK_SET);
+}
+
+inline auto make_pipe(int (&fds)[2]) -> bool {
+    return ::_pipe(fds, 1 << 16, _O_BINARY) == 0;
+}  // NOLINT
+
+inline void close_fd(int fd) {
+    ::_close(fd);
+}
+
+inline auto page_size() -> std::size_t {
+    SYSTEM_INFO info {};
     ::GetSystemInfo(&info);
     return info.dwPageSize;
 }
 #endif
 
+// Writes all of `text` to `fd`.
+inline void write_all(int fd, std::string const& text) {
+    std::size_t done = 0;
+    while (done < text.size()) {
+#ifndef _WIN32
+        auto const count = ::write(fd, text.data() + done, text.size() - done);
+#else
+        auto const count = ::_write(fd, text.data() + done, static_cast<unsigned>(text.size() - done));
+#endif
+        REQUIRE(count > 0);
+        done += static_cast<std::size_t>(count);
+    }
+}
+
 // A new temporary file, removed when closed. Under Wine (UCRT build), std::tmpfile names files from a per-process
 // counter, so test programs run side by side (xmake test) collide and get nullptr; GetTempFileNameA creates a unique
 // file atomically on every Windows runtime.
 inline auto open_temp() -> std::FILE* {
-#if CP_OS_POSIX
+#ifndef _WIN32
     return std::tmpfile();
 #else
     char dir[MAX_PATH + 1];   // NOLINT(modernize-avoid-c-arrays): a Win32 path buffer
     char name[MAX_PATH + 1];  // NOLINT(modernize-avoid-c-arrays): a Win32 path buffer
-    if (::GetTempPathA(sizeof dir, dir) == 0 || ::GetTempFileNameA(dir, "cpt", 0, name) == 0) return nullptr;
+    if (::GetTempPathA(sizeof dir, dir) == 0 || ::GetTempFileNameA(dir, "cpt", 0, name) == 0) {
+        return nullptr;
+    }
     int const fd = ::_open(name, _O_RDWR | _O_BINARY | _O_TEMPORARY);
     return fd < 0 ? nullptr : ::_fdopen(fd, "w+b");
 #endif
@@ -62,35 +107,63 @@ inline auto open_temp() -> std::FILE* {
 // A temporary file holding `content`, positioned at the start.
 struct temp_file {
     std::FILE* f = open_temp();
+
     explicit temp_file(std::string const& content) {
         REQUIRE(f != nullptr);
-        cp::detail::output_sink(fd_of(f)).write_all(content.data(), content.size());
+        write_all(fd_of(f), content);
         REQUIRE(seek(fd_of(f), 0) == 0);
     }
+
     temp_file(temp_file const&)                    = delete;
     auto operator=(temp_file const&) -> temp_file& = delete;
-    ~temp_file() { std::fclose(f); }
-    auto fd() const -> int { return fd_of(f); }
+
+    ~temp_file() {
+        std::fclose(f);
+    }
+
+    auto fd() const -> int {
+        return fd_of(f);
+    }
 };
 
 // Both ends of a pipe, closed on destruction unless closed earlier.
 struct test_pipe {
-    int fds[2]{-1, -1};  // NOLINT(modernize-avoid-c-arrays): pipe() takes int[2]
-    test_pipe() { REQUIRE(make_pipe(fds)); }
+    int fds[2] { -1, -1 };  // NOLINT(modernize-avoid-c-arrays): pipe() takes int[2]
+
+    test_pipe() {
+        REQUIRE(make_pipe(fds));
+    }
+
     test_pipe(test_pipe const&)                    = delete;
     auto operator=(test_pipe const&) -> test_pipe& = delete;
+
     ~test_pipe() {
         close_read();
         close_write();
     }
-    auto read_end() const -> int { return fds[0]; }
-    auto write_end() const -> int { return fds[1]; }
-    void write(std::string const& s) const { cp::detail::output_sink(fds[1]).write_all(s.data(), s.size()); }
-    void close_read() {
-        if (fds[0] >= 0) close_fd(std::exchange(fds[0], -1));
+
+    auto read_end() const -> int {
+        return fds[0];
     }
+
+    auto write_end() const -> int {
+        return fds[1];
+    }
+
+    void write(std::string const& s) const {
+        write_all(fds[1], s);
+    }
+
+    void close_read() {
+        if (fds[0] >= 0) {
+            close_fd(std::exchange(fds[0], -1));
+        }
+    }
+
     void close_write() {
-        if (fds[1] >= 0) close_fd(std::exchange(fds[1], -1));
+        if (fds[1] >= 0) {
+            close_fd(std::exchange(fds[1], -1));
+        }
     }
 };
 
@@ -98,12 +171,14 @@ struct test_pipe {
 inline auto read_all(int fd) -> std::string {
     std::string out, chunk(4096, '\0');
     for (;;) {
-#if CP_OS_POSIX
+#ifndef _WIN32
         auto n = ::read(fd, chunk.data(), chunk.size());
 #else
         auto n = ::_read(fd, chunk.data(), static_cast<unsigned>(chunk.size()));
 #endif
-        if (n <= 0) return out;
+        if (n <= 0) {
+            return out;
+        }
         out.append(chunk.data(), static_cast<std::size_t>(n));
     }
 }
@@ -120,7 +195,7 @@ struct child_result {
     std::string out, err;
 };
 
-#if CP_OS_POSIX
+#ifndef _WIN32
 // A child process running a test body, with its stdin, stdout and stderr connected to pipes.
 struct child {
     pid_t pid = -1;
@@ -129,14 +204,19 @@ struct child {
 #else
 // No fork on Windows: the child reruns this test case with CP_TEST_CHILD=k, and its k-th spawn runs the body.
 struct child {
-    PROCESS_INFORMATION process{};
+    PROCESS_INFORMATION process {};
     test_pipe in, out, err;  // the parent writes to in.write_end() and reads out/err.read_end()
     child()                                = default;
     child(child const&)                    = delete;
     auto operator=(child const&) -> child& = delete;
+
     ~child() {
-        if (process.hProcess != nullptr) ::CloseHandle(process.hProcess);
-        if (process.hThread != nullptr) ::CloseHandle(process.hThread);
+        if (process.hProcess != nullptr) {
+            ::CloseHandle(process.hProcess);
+        }
+        if (process.hThread != nullptr) {
+            ::CloseHandle(process.hThread);
+        }
     }
 };
 #endif
@@ -148,7 +228,7 @@ inline void keep_parent_ends(child& c) {
     c.err.close_write();
 }
 
-#if CP_OS_POSIX
+#ifndef _WIN32
 // Starts `body` in a forked child (default SIGABRT handling, not Catch2's); returns when it is running.
 template <class F>
 auto spawn(F body) -> std::unique_ptr<child> {
@@ -161,7 +241,7 @@ auto spawn(F body) -> std::unique_ptr<child> {
         ::dup2(c->in.read_end(), 0);
         ::dup2(c->out.write_end(), 1);
         ::dup2(c->err.write_end(), 2);
-        for (auto* p : {&c->in, &c->out, &c->err}) {  // keep only 0–2: a stray write end would hide end of input
+        for (auto* p : { &c->in, &c->out, &c->err }) {  // keep only 0–2: a stray write end would hide end of input
             p->close_read();
             p->close_write();
         }
@@ -180,7 +260,9 @@ inline auto wait_aborted(child& c) -> bool {
 }
 
 #else
-inline auto handle_of(int fd) -> HANDLE { return reinterpret_cast<HANDLE>(::_get_osfhandle(fd)); }  // NOLINT
+inline auto handle_of(int fd) -> HANDLE {
+    return reinterpret_cast<HANDLE>(::_get_osfhandle(fd));
+}  // NOLINT
 
 // Which spawn of the current test case this process is (0: none, the test program itself).
 inline auto child_index() -> int {
@@ -196,7 +278,9 @@ inline auto next_spawn() -> int {
     static std::string test_case;
     static int count = 0;
     auto const& name = Catch::getResultCapture().getCurrentTestName();
-    if (name != test_case) test_case = name, count = 0;
+    if (name != test_case) {
+        test_case = name, count = 0;
+    }
     return ++count;
 }
 
@@ -204,7 +288,9 @@ inline auto next_spawn() -> int {
 inline auto catch_filter(std::string const& name) -> std::string {
     std::string f;
     for (char c : name) {
-        if (std::string_view("\\,[]*~\"").find(c) != std::string_view::npos) f += '\\';
+        if (std::string_view("\\,[]*~\"").find(c) != std::string_view::npos) {
+            f += '\\';
+        }
         f += c;
     }
     return f;
@@ -220,14 +306,14 @@ auto spawn(F body) -> std::unique_ptr<child> {
         body();
         std::_Exit(0);
     }
-    for (HANDLE h : {handle_of(c->in.write_end()), handle_of(c->out.read_end()), handle_of(c->err.read_end())}) {
+    for (HANDLE h : { handle_of(c->in.write_end()), handle_of(c->out.read_end()), handle_of(c->err.read_end()) }) {
         ::SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);  // only the child's ends go to the child
     }
     std::string program(MAX_PATH, '\0');
     program.resize(::GetModuleFileNameA(nullptr, program.data(), MAX_PATH));
     std::string command =
         "\"" + program + "\" \"" + catch_filter(Catch::getResultCapture().getCurrentTestName()) + "\" -o NUL";
-    STARTUPINFOA start{};
+    STARTUPINFOA start {};
     start.cb         = sizeof(start);
     start.dwFlags    = STARTF_USESTDHANDLES;
     start.hStdInput  = handle_of(c->in.read_end());
@@ -256,7 +342,7 @@ inline auto wait_aborted(child& c) -> bool {
 // Closes the child's stdin, collects its output and waits for it.
 inline auto finish(child& c) -> child_result {
     c.in.close_write();
-    child_result r{false, read_all(c.out.read_end()), read_all(c.err.read_end())};
+    child_result r { false, read_all(c.out.read_end()), read_all(c.err.read_end()) };
     r.aborted = wait_aborted(c);
     return r;
 }
@@ -265,19 +351,23 @@ inline auto finish(child& c) -> child_result {
 class deadline {
 public:
     explicit deadline(unsigned seconds) {
-#if CP_OS_POSIX
+#ifndef _WIN32
         ::alarm(seconds);
 #else
         m_watchdog = std::thread([this, seconds] {
             std::unique_lock<std::mutex> lock(m_mutex);
-            if (!m_done.wait_for(lock, std::chrono::seconds(seconds), [this] { return m_finished; })) std::_Exit(124);
+            if (!m_done.wait_for(lock, std::chrono::seconds(seconds), [this] { return m_finished; })) {
+                std::_Exit(124);
+            }
         });
 #endif
     }
+
     deadline(deadline const&)                    = delete;
     auto operator=(deadline const&) -> deadline& = delete;
+
     ~deadline() {
-#if CP_OS_POSIX
+#ifndef _WIN32
         ::alarm(0);
 #else
         {
@@ -290,7 +380,7 @@ public:
     }
 
 private:
-#if CP_OS_WINDOWS
+#ifdef _WIN32
     std::mutex m_mutex;
     std::condition_variable m_done;
     bool m_finished = false;

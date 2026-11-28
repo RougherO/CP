@@ -1,0 +1,11 @@
+---
+InheritParentConfig: true
+Checks:
+  - -cppcoreguidelines-*
+  - -readability-function-size
+  - -readability-function-cognitive-complexity
+  - -readability-magic-numbers
+  - -misc-const-correctness
+  - -bugprone-random-generator-seed
+  - -clang-analyzer-optin.core.EnumCastOutOfRange  # false positive inside the test framework's headers
+...

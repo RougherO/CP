@@ -1,51 +1,51 @@
 #pragma once
 /// @file
-/// @brief CP_CHECK and cp::debug::check: stop the program with the caller's line when a condition is false, under
-/// `CP_CHECKS`; nothing at all otherwise.
+/// @brief CP_CHECK: under CP_DEBUG, stops the program at the check's line when a condition is false; nothing at all
+/// otherwise. Solutions and cp itself use it.
 /// @par Caveats
-/// - `CP_CHECK(cond)` is the one cp macro for user code: without `CP_CHECKS`, `cond` is not evaluated (it still has to
-///   compile). On failure it reports `%file:line: function: check failed: cond`.
-/// - cp::debug::check is the function behind it, for a computed message. As a function it evaluates its arguments
-///   either way; the optimiser deletes conditions without side effects.
-/// - A failure flushes cp::io::out, writes the report to cp::io::err, and aborts. In a constant expression it is a
-///   compile error. The library's own checks use cp::detail::precondition instead, which writes to standard error.
-#include "cp/config.hpp"
-#include "cp/debug/source_location.hpp"
-#include "cp/detail/precondition.hpp"
-#include "cp/io/streams.hpp"
+/// - Without CP_DEBUG the condition is not evaluated, but it still has to compile.
+/// - The report goes straight to standard error: `file:line: function: check failed: cond`. Output still in
+///   cp::io::out's buffer is lost, as with `assert` and `std::cout`.
+/// - In a constant expression, a failed check is a compile error.
+#include <cstdio>
 #include <cstdlib>
+#include <source_location>
+#include <string>
 #include <string_view>
+
+#include "cp/config.hpp"
 
 namespace cp::detail {
 
-/// @brief Flushes cp::io::out, writes failure_text to cp::io::err, aborts: how contestant checks fail.
-[[noreturn]] CP_NOINLINE inline void report_failure(std::string_view msg, debug::source_location loc) {
-    io::out.flush();
-    io::err.write(failure_text(msg, loc));
+/// @brief `loc` as `file:line`, the file without its directory: `main.cpp:12`.
+inline auto location_text(std::source_location loc) -> std::string {
+    std::string_view file = loc.file_name();
+    file.remove_prefix(file.find_last_of("/\\") + 1);  // npos + 1 == 0: no directory
+    return std::string(file).append(":").append(std::to_string(loc.line()));
+}
+
+/// @brief Writes `file:line: function: msg` to standard error and aborts.
+[[noreturn, gnu::noinline]] inline void check_failed(std::string_view msg, std::source_location loc) {
+    std::string const report =
+        location_text(loc).append(": ").append(loc.function_name()).append(": ").append(msg) + '\n';
+    static_cast<void>(std::fwrite(report.data(), sizeof(char), report.size(), stderr));  // a failed write: still abort
     std::abort();
+}
+
+/// @brief Calls check_failed if `cond` is false: what CP_CHECK expands to.
+constexpr void check(bool cond, std::string_view msg, std::source_location loc = std::source_location::current()) {
+    if (!cond) [[unlikely]] {
+        check_failed(msg, loc);
+    }
 }
 
 }  // namespace cp::detail
 
-/// @namespace cp::debug
-/// @brief Debugging aids: checks, dbg, source locations, unreachable code.
-namespace cp::debug {
-
-/// @brief Under `CP_CHECKS`, stops the program with `msg` and the caller's location if `cond` is false.
-constexpr void check([[maybe_unused]] bool cond, [[maybe_unused]] std::string_view msg,
-                     [[maybe_unused]] source_location loc = source_location::current()) {
-#if CP_CHECKS
-    if (CP_UNLIKELY(!cond)) detail::report_failure(msg, loc);
-#endif
-}
-
-}  // namespace cp::debug
-
 /// @def CP_CHECK
-/// @brief `CP_CHECK(cond)`: under `CP_CHECKS`, stops the program with `check failed: cond` and the line of the call
-/// if `cond` is false. Otherwise `cond` is only compiled, never evaluated.
-#if CP_CHECKS
-#  define CP_CHECK(...) ::cp::debug::check(static_cast<bool>(__VA_ARGS__), "check failed: " #__VA_ARGS__)
+/// @brief `CP_CHECK(cond)`: under CP_DEBUG, stops the program with `check failed: cond` and the line of the check if
+/// `cond` is false.
+#if CP_DEBUG
+#  define CP_CHECK(...) ::cp::detail::check(static_cast<bool>(__VA_ARGS__), "check failed: " #__VA_ARGS__)
 #else
-#  define CP_CHECK(...) static_cast<void>(sizeof(static_cast<bool>(__VA_ARGS__)))
+#  define CP_CHECK(...) static_cast<void>(sizeof(static_cast<bool>(__VA_ARGS__)))  // compiled, never evaluated
 #endif

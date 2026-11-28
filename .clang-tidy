@@ -1,75 +1,96 @@
-# Bug-finding checks plus the project's naming rules.
-# Modernize checks that suggest C++20-only rewrites are off: the library must stay valid C++17
-# (newer facilities come in through `#if __cpp_lib_*`, never unconditionally).
-# bugprone-signed-bitwise is off: it reports every `x << n` with an `int` count, the standard's own convention.
-Checks: >
-  bugprone-*,
-  clang-analyzer-*,
-  performance-*,
-  modernize-*,
-  readability-identifier-naming,
-  readability-redundant-*,
-  readability-misleading-indentation,
-  readability-container-size-empty,
-  -bugprone-easily-swappable-parameters,
-  -bugprone-signed-bitwise,
-  -bugprone-narrowing-conversions,
-  -bugprone-reserved-identifier,
-  -bugprone-macro-parentheses,
-  -bugprone-exception-escape,
-  -performance-avoid-endl,
-  -modernize-avoid-c-arrays,
-  -modernize-use-trailing-return-type,
-  -modernize-use-nodiscard,
-  -modernize-use-constraints,
-  -modernize-use-ranges,
-  -modernize-use-integer-sign-comparison,
-  -modernize-use-starts-ends-with,
-  -modernize-use-std-format,
-  -modernize-use-std-print,
-  -modernize-use-std-numbers,
-  -modernize-use-designated-initializers,
-  -modernize-macro-to-enum,
-  -readability-redundant-typename
+---
+Checks:
+  - -*
+  - bugprone-*
+  - clang-analyzer-*
+  - concurrency-*
+  - cppcoreguidelines-*
+  - misc-*
+  - modernize-*
+  - performance-*
+  - portability-*
+  - readability-*
+  - cert-dcl58-cpp
+  - cert-err33-c
+  - google-build-using-namespace
+  - google-explicit-constructor
+  - google-global-names-in-headers
+  - google-readability-casting
 
-WarningsAsErrors: ''
-HeaderFilterRegex: '(.*/)?include/cp/.*'
+  # Aliases of enabled checks
+  - -cppcoreguidelines-avoid-c-arrays
+  - -cppcoreguidelines-avoid-magic-numbers
+  - -cppcoreguidelines-c-copy-assignment-signature
+  - -cppcoreguidelines-explicit-virtual-functions
+  - -cppcoreguidelines-macro-to-enum
+  - -cppcoreguidelines-narrowing-conversions
+  - -cppcoreguidelines-noexcept-destructor
+  - -cppcoreguidelines-noexcept-move-operations
+  - -cppcoreguidelines-noexcept-swap
+  - -cppcoreguidelines-non-private-member-variables-in-classes
+  - -cppcoreguidelines-use-default-member-init
+  - -cppcoreguidelines-pro-type-cstyle-cast  # subset of google-readability-casting
+
+  - -bugprone-easily-swappable-parameters
+  - -bugprone-signed-bitwise
+  - -cppcoreguidelines-owning-memory
+  - -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
+  - -cppcoreguidelines-pro-bounds-constant-array-index
+  - -cppcoreguidelines-pro-bounds-pointer-arithmetic
+  - -cppcoreguidelines-pro-type-reinterpret-cast
+  - -misc-include-cleaner
+  - -portability-avoid-pragma-once
+
+HeaderFilterRegex: '(.*/)?(src|include)/.*'
 FormatStyle: file
 
 CheckOptions:
-  # `cmp(a, b) < 0` compares an ordering with literal 0, which converts to a pointer-typed parameter: not a null
-  # pointer. libstdc++ 16 renamed its type to __literal_zero; cp's C++17 orderings use detail::ordering_zero.
-  modernize-use-nullptr.IgnoredTypes: 'std::_CmpUnspecifiedParam::;^std::__cmp_cat::__unspec;^std::__cmp_cat::__literal_zero;^cp::detail::ordering_zero'
-  # snake_case everywhere, std-library style
   readability-identifier-naming.NamespaceCase: lower_case
-  readability-identifier-naming.ClassCase: lower_case
-  readability-identifier-naming.StructCase: lower_case
-  readability-identifier-naming.UnionCase: lower_case
-  readability-identifier-naming.EnumCase: lower_case
-  readability-identifier-naming.EnumConstantCase: lower_case
-  readability-identifier-naming.TypeAliasCase: lower_case
-  readability-identifier-naming.TypedefCase: lower_case
-  # a single capital letter mirrors a template parameter: using T = TestType;
-  readability-identifier-naming.TypeAliasIgnoredRegexp: '^[A-Z]$'
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.StructIgnoredRegexp: '.*_t'
+  readability-identifier-naming.UnionCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.EnumConstantCase: CamelCase
+  readability-identifier-naming.ConceptCase: CamelCase
+  readability-identifier-naming.TemplateParameterCase: CamelCase
+  readability-identifier-naming.TypeAliasCase: CamelCase
+  readability-identifier-naming.TypeAliasIgnoredRegexp: '.*_t'
+  readability-identifier-naming.TypedefCase: CamelCase
   readability-identifier-naming.FunctionCase: lower_case
   readability-identifier-naming.MethodCase: lower_case
   readability-identifier-naming.VariableCase: lower_case
   readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.MemberCase: lower_case
   readability-identifier-naming.PublicMemberCase: lower_case
-  # private/protected data members: m_ prefix
-  readability-identifier-naming.PrivateMemberCase: lower_case
-  readability-identifier-naming.PrivateMemberPrefix: m_
-  readability-identifier-naming.ProtectedMemberCase: lower_case
-  readability-identifier-naming.ProtectedMemberPrefix: m_
-  # private/protected member functions: m_ prefix too [owner, 2026-11-07]
-  readability-identifier-naming.PrivateMethodCase: lower_case
-  readability-identifier-naming.PrivateMethodPrefix: m_
-  readability-identifier-naming.ProtectedMethodCase: lower_case
-  readability-identifier-naming.ProtectedMethodPrefix: m_
-  # template parameters: PascalCase (T, Extent, Sentinel)
-  readability-identifier-naming.TemplateParameterCase: CamelCase
-  readability-identifier-naming.TypeTemplateParameterCase: CamelCase
-  readability-identifier-naming.ValueTemplateParameterCase: CamelCase
-  readability-identifier-naming.TemplateTemplateParameterCase: CamelCase
-  # macros: CP_ upper case
+  readability-identifier-naming.ClassMemberCase: lower_case
+  readability-identifier-naming.GlobalVariableCase: lower_case
+  readability-identifier-naming.ConstexprVariableCase: lower_case
+  readability-identifier-naming.ConstexprVariableIgnoredRegexp: '.*_v'
+  readability-identifier-naming.ClassConstantCase: lower_case
+  readability-identifier-naming.GlobalConstantCase: lower_case
+  readability-identifier-naming.StaticConstantCase: lower_case
   readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  readability-identifier-naming.PrivateMemberPrefix: m_
+  readability-identifier-naming.ProtectedMemberPrefix: m_
+  readability-identifier-naming.PrivateMethodPrefix: m_
+  readability-identifier-naming.ProtectedMethodPrefix: m_
+  readability-identifier-naming.ClassMemberPrefix: s_
+  readability-identifier-naming.GlobalVariablePrefix: g_
+  readability-identifier-naming.ConstexprVariablePrefix: k_
+  readability-identifier-naming.ClassConstantPrefix: k_
+  readability-identifier-naming.GlobalConstantPrefix: k_
+  readability-identifier-naming.StaticConstantPrefix: k_
+
+  readability-identifier-length.MinimumVariableNameLength: 2
+  readability-identifier-length.MinimumParameterNameLength: 2
+  readability-identifier-length.MinimumLoopCounterNameLength: 1
+
+  readability-function-size.LineThreshold: 60
+  readability-function-size.StatementThreshold: 80
+  readability-function-size.ParameterThreshold: 6
+  readability-function-size.NestingThreshold: 5
+
+  misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
+  modernize-use-trailing-return-type.TransformLambdas: none
+...
