@@ -1,16 +1,13 @@
 {
-    // clangd is the C++ language server; it reads .clangd and build/compile_commands.json.
+    // A flag, not .clangd: which compilers clangd may run to learn their include paths.
     "clangd.arguments": [
-        "--enable-config",
-        "--clang-tidy",
-        "--compile-commands-dir=build",
-        "--header-insertion=never",
-        "--background-index",
-        "--completion-style=detailed"
+        "--query-driver=**/*g++*,**/*clang++*",
+        "--completion-style=detailed",
+        "--pch-storage=memory",
+        "--log=error"
     ],
     "clangd.onConfigChanged": "restart",
 
-    // clangd formats with .clang-format.
     "[cpp]": {
         "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd",
         "editor.formatOnSave": true
@@ -20,32 +17,45 @@
         "editor.formatOnSave": true
     },
     "editor.rulers": [120],
-    "files.insertFinalNewline": true,
-    "files.trimTrailingWhitespace": true,
     "files.associations": {
-        "*.hpp": "cpp"
+        ".clang-format": "yaml",
+        ".clang-tidy": "yaml",
+        ".clangd": "yaml"
     },
 
-    // xmake replaced CMake; keep CMake Tools from configuring.
-    "cmake.configureOnOpen": false,
-    "cmake.automaticReconfigure": false,
-    "cmake.ignoreCMakeListsMissing": true,
+    "editor.semanticTokenColorCustomizations": {
+        "enabled": true,
+        "rules": {
+            "parameter": { "italic": true },
+            "*.readonly": { "bold": true },
+            "variable.globalScope": { "underline": true },
+            "property.static": { "underline": true },
+            "*.usedAsMutableReference": { "italic": true, "underline": true },
+            "*.usedAsMutablePointer": { "italic": true, "underline": true }
+        }
+    },
 
-    // clang-tidy already runs inside clangd; the standalone extension uses the same database.
-    "clang-tidy.buildPath": "build",
+    "clang-tidy.checks": [
+        "-*",
+        "clang-analyzer-*",
+        "bugprone-use-after-move",
+        "bugprone-unchecked-optional-access"
+    ],
+    "clang-tidy.blacklist": ["^(tests|bench)/"],
 
-    "xmake.compileCommandsDirectory": "build",
+    "xmake.autoGenerateCompileCommands": "disabled",
     "xmake.debugConfigType": "codelldb",
+    "xmake.runMode": "buildRun",
 
-    "lldb.displayFormat": "auto",
-    "lldb.dereferencePointers": true,
-    "lldb.consoleMode": "commands",
-
-    "files.exclude": {
-        "**/.xmake": true,
-        "**/.cache": true
+    "files.watcherExclude": {
+        "**/build/**": true,
+        "**/.xmake/**": true,
+        "**/.cache/**": true
     },
     "search.exclude": {
-        "build/**": true
+        "**/build": true,
+        "**/.xmake": true,
+        "**/.cache": true,
+        "compile_commands.json": true
     }
 }

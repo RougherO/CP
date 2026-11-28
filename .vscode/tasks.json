@@ -1,12 +1,21 @@
 {
     "version": "2.0.0",
+    // Plain output for the inline matchers: tasks.json cannot share one, and $gcc needs cpptools.
+    "options": { "env": { "XMAKE_COLORTERM": "nocolor" } },
     "tasks": [
         {
             "label": "xmake: build main",
             "type": "shell",
             "command": "xmake build main",
             "group": { "kind": "build", "isDefault": true },
-            "problemMatcher": "$gcc"
+            "problemMatcher": {
+                "owner": "xmake",
+                "fileLocation": ["autoDetect", "${workspaceFolder}"],
+                "pattern": {
+                    "regexp": "^(?:error: )?(.+?):(\\d+):(\\d+):\\s+(?:fatal )?(warning|error|note):\\s+(.*)$",
+                    "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+                }
+            }
         },
         {
             "label": "xmake: run main",
@@ -18,7 +27,7 @@
         {
             "label": "xmake: configure tests",
             "type": "shell",
-            "command": "xmake f -y --tests=y",
+            "command": "xmake f --tests=y",
             "problemMatcher": []
         },
         {
@@ -26,26 +35,54 @@
             "type": "shell",
             "command": "xmake test",
             "group": { "kind": "test", "isDefault": true },
-            "problemMatcher": "$gcc"
+            "problemMatcher": {
+                "owner": "xmake",
+                "fileLocation": ["autoDetect", "${workspaceFolder}"],
+                "pattern": {
+                    "regexp": "^(?:error: )?(.+?):(\\d+):(\\d+):\\s+(?:fatal )?(warning|error|note):\\s+(.*)$",
+                    "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+                }
+            }
         },
         {
-            "label": "xmake: test matrix (gcc/clang x c++17..26)",
+            "label": "xmake: test matrix (gcc/clang/mingw × C++20–26)",
             "type": "shell",
             "command": "xmake matrix",
             "group": "test",
-            "problemMatcher": "$gcc"
+            "problemMatcher": {
+                "owner": "xmake",
+                "fileLocation": ["autoDetect", "${workspaceFolder}"],
+                "pattern": {
+                    "regexp": "^(?:error: )?(.+?):(\\d+):(\\d+):\\s+(?:fatal )?(warning|error|note):\\s+(.*)$",
+                    "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+                }
+            }
         },
         {
-            "label": "xmake: benchmarks (release)",
+            "label": "xmake: benchmarks",
             "type": "shell",
             "command": "xmake bench",
-            "problemMatcher": "$gcc"
+            "problemMatcher": {
+                "owner": "xmake",
+                "fileLocation": ["autoDetect", "${workspaceFolder}"],
+                "pattern": {
+                    "regexp": "^(?:error: )?(.+?):(\\d+):(\\d+):\\s+(?:fatal )?(warning|error|note):\\s+(.*)$",
+                    "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+                }
+            }
         },
         {
             "label": "clang-tidy: current file",
             "type": "shell",
-            "command": "clang-tidy -p build ${file}",
-            "problemMatcher": "$gcc"
+            "command": "clang-tidy ${file}",
+            "problemMatcher": {
+                "owner": "xmake",
+                "fileLocation": ["autoDetect", "${workspaceFolder}"],
+                "pattern": {
+                    "regexp": "^(?:error: )?(.+?):(\\d+):(\\d+):\\s+(?:fatal )?(warning|error|note):\\s+(.*)$",
+                    "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+                }
+            }
         }
     ]
 }

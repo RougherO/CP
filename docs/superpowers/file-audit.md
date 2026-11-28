@@ -91,8 +91,8 @@ Use the `auditing-code-quality` skill; metric limits from `calibrating-code-metr
 | `xmake.lua` | todo | Floor done. Library warnings (OrderBook's set) open. |
 | `.clang-format`, `.clang-tidy`, `.clangd`, `tests/.clang-tidy`, `bench/.clang-tidy` | done | Rebuilt [owner, 2026-11-29]: the master copy, mirrored to dev-config (README updated) and HFT/OrderBook; every check and option measured, defaults and story comments removed (decisions.md, **Tool configs**). `.clang-format` formats every file identically to before (`IncludeIsMainRegex` dropped, `*MinDigitsInsert` names). OrderBook's code is not yet checked against the new checks. |
 | `examples/.clang-tidy` | done | cp-only: `using namespace` and external linkage are how a one-file solution is written; `misc-const-correctness` off. |
-| `.vscode/settings.json` | todo | `--header-insertion=never` removed (IWYU insertion on). Rest unaudited. |
-| other `.vscode/*` | todo | OrderBook extras: `C_Cpp.intelliSenseEngine`, `--log=error`, YAML associations, editorconfig/luahelper extensions. `launch.json` test list stale. |
+| `.vscode/settings.json`, `.vscode/extensions.json`, `.editorconfig` | done | Shared with dev-config (master) and OrderBook [owner, 2026-11-29]: defaults, CMake settings, `*.hpp` association and editorconfig duplicates removed; from OrderBook: YAML for the clang configs, `files.watcherExclude`, `xmake.runMode: buildRun`, `--log=error`, editorconfig and luahelper recommended; cs128 skips `tests/` and `bench/` (the analyzer took 7 s per test file, 0.02 s per header). `--query-driver` and `clang-tidy.checks` can only live here. |
+| `.vscode/launch.json`, `.vscode/tasks.json` | done | cp's own: the test picker lists today's tests; `xmake f` without `-y`; matrix and bench labels current. |
 | `.github/workflows/*` | todo | No lint job. |
 | `Doxyfile` | todo | C++20 view done. |
 | `docs/guide/bits.md`, `views.md`, `traits.md`, `sys.md` | todo | Modules cut: delete, update `SUMMARY.md`. |

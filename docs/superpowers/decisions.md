@@ -59,7 +59,8 @@ reader/writer, dump, modint, inplace_vector, tooling.
 - **Integer type names in cp's code** [owner, 2026-11-29]: std's (`std::uint32_t`); `aliases::u128`/`i128` only where
   std has no name. The aliases are the contestants' shorthands.
 - **Tool configs** [owner, 2026-11-29]: cp's `.clang-format`, `.clang-tidy`, `.clangd` and `tests/.clang-tidy` (also in
-  `bench/`) are the master copy, mirrored to `~/Programming/dev-config` and HFT/OrderBook; a project adds only a
+  `bench/`), with dev-config's `.editorconfig` and `.vscode/settings.json`/`extensions.json`, are one shared set,
+  mirrored to `~/Programming/dev-config` and HFT/OrderBook; a project adds only a
   `# Project-specific` block (cp: missing includes for `include/` in `.clangd`, and `examples/.clang-tidy`). Only
   values that differ from the tools' defaults; a comment only where the reason is not obvious. clang-tidy, off:
   cppcoreguidelines aliases, `pro-type-cstyle-cast` (a subset of `google-readability-casting`, which is on), hot-path

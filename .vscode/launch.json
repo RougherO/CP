@@ -2,20 +2,14 @@
     "version": "0.2.0",
     "configurations": [
         {
-            // Debug build of main.cpp (xmake's default mode).
             "name": "(lldb) main",
             "type": "lldb",
             "request": "launch",
             "program": "${workspaceFolder}/build/linux/x86_64/debug/main",
-            "args": [],
-            "stdio": [
-                // "${workspaceFolder}/input.txt",
-            ],
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "xmake: build main"
         },
         {
-            // Debug one test binary; pick it from the list.
             "name": "(lldb) test",
             "type": "lldb",
             "request": "launch",
@@ -29,7 +23,20 @@
             "id": "test",
             "type": "pickString",
             "description": "Test binary",
-            "options": ["test_arith", "test_bit", "test_both_namespaces", "test_cpu", "test_inplace_vector", "test_int128", "test_span_ranges", "test_wide"]
+            "options": [
+                "test_aliases",
+                "test_both_namespaces",
+                "test_debug",
+                "test_io",
+                "test_io_format",
+                "test_io_parse",
+                "test_io_stream",
+                "test_modint",
+                "test_option",
+                "test_result",
+                "test_static_vector",
+                "test_sys_os"
+            ]
         }
     ]
 }
